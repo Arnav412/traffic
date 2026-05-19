@@ -152,21 +152,26 @@
             <span id="severity-badge" class="severity-badge">—</span>
             <p id="result-level" class="result-level">—</p>
             <p id="result-desc" class="result-desc">—</p>
+            <div class="chart-wrap chart-wrap-sm">
+              <canvas id="severity-proba-chart" aria-label="Predicted severity probabilities"></canvas>
+            </div>
           </div>
         </aside>
 
       </div>
+
     </div>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="/static/js/auth.js"></script>
   <script src="/static/js/app.js"></script>
 
   <!-- USER AUTH CHECK -->
   <script>
-    fetch("http://127.0.0.1:8000/me", {
+    fetch("/me", {
       credentials: "include",
-      headers: authHeaders()
+      headers: authHeaders(),
     })
       .then((r) => r.ok ? r.json() : Promise.reject())
       .then((u) => {

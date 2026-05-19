@@ -5,11 +5,79 @@ const SEVERITY_LABELS = {
   4: { name: "Severe", desc: "Critical impact — major disruption expected." },
 };
 
+const CHART_COLORS = {
+  1: "rgba(34, 197, 94, 0.85)",
+  2: "rgba(59, 130, 246, 0.85)",
+  3: "rgba(245, 158, 11, 0.85)",
+  4: "rgba(239, 68, 68, 0.85)",
+};
+
 function authHeaders() {
   const token = localStorage.getItem("access_token");
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+}
+
+window.authHeaders = authHeaders;
+
+let severityProbaChart = null;
+
+async function parseJsonResponse(response) {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("invalid_json");
+  }
+}
+
+function chartDefaults() {
+  Chart.defaults.color = "#94a3b8";
+  Chart.defaults.borderColor = "rgba(148, 163, 184, 0.15)";
+  Chart.defaults.font.family = '"Segoe UI", system-ui, -apple-system, sans-serif';
+}
+
+function renderSeverityProbabilities(probabilities, highlight) {
+  const canvas = document.getElementById("severity-proba-chart");
+  if (!canvas || typeof Chart === "undefined" || !probabilities) return;
+
+  chartDefaults();
+  const levels = [1, 2, 3, 4];
+  const labels = levels.map((l) => `Level ${l}`);
+  const data = levels.map((l) => (probabilities[String(l)] ?? 0) * 100);
+  const colors = levels.map((l) =>
+    l === highlight ? CHART_COLORS[l] : CHART_COLORS[l].replace("0.85", "0.35")
+  );
+
+  if (severityProbaChart) severityProbaChart.destroy();
+  severityProbaChart = new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "Probability (%)",
+          data,
+          backgroundColor: colors,
+          borderRadius: 6,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: {
+          beginAtZero: true,
+          max: 100,
+          ticks: { callback: (v) => `${v}%` },
+        },
+      },
+    },
+  });
 }
 
 async function loadWeatherOptions() {
@@ -18,7 +86,7 @@ async function loadWeatherOptions() {
   try {
     const res = await fetch("/weather-options");
     if (!res.ok) return;
-    const data = await res.json();
+    const data = await parseJsonResponse(res);
     select.innerHTML = data.conditions
       .slice(0, 40)
       .map((c) => `<option value="${c}">${c}</option>`)
@@ -50,7 +118,7 @@ function hideError() {
   errorEl?.classList.add("hidden");
 }
 
-function showResult(prediction) {
+function showResult(prediction, probabilities) {
   hideError();
   const info = SEVERITY_LABELS[prediction] || {
     name: `Level ${prediction}`,
@@ -62,6 +130,9 @@ function showResult(prediction) {
   desc.textContent = info.desc;
   placeholder?.classList.add("hidden");
   content?.classList.remove("hidden");
+  if (probabilities) {
+    renderSeverityProbabilities(probabilities, prediction);
+  }
 }
 
 if (form) {
@@ -100,7 +171,17 @@ if (form) {
         body: JSON.stringify(payload),
       });
 
-      const data = await response.json();
+      let data;
+      try {
+        data = await parseJsonResponse(response);
+      } catch {
+        showError(
+          response.ok
+            ? "Unexpected server response."
+            : `Server error (${response.status}). Please try again.`
+        );
+        return;
+      }
 
       if (response.status === 401) {
         window.location.href = "/login";
@@ -119,9 +200,9 @@ if (form) {
         return;
       }
 
-      showResult(data.prediction);
+      showResult(data.prediction, data.probabilities);
     } catch {
-      showError("Could not reach the server.");
+      showError("Could not reach the server. Is the API running?");
     } finally {
       form.classList.remove("loading");
     }

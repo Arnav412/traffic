@@ -516,6 +516,19 @@ section {
   pointer-events: none;
 }
 
+.chart-wrap {
+  position: relative;
+}
+
+.chart-wrap-sm {
+  height: 200px;
+  margin-top: 1.25rem;
+}
+
+.result-content .chart-wrap-sm {
+  text-align: left;
+}
+
 /* How it works */
 .steps {
   display: grid;

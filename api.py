@@ -14,7 +14,7 @@ from auth import (
     get_current_user,
     setup_auth,
 )
-from inference import build_feature_vector
+from inference import build_feature_vector, build_legacy_feature_vector
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "traffic_model.pkl"
@@ -34,14 +34,29 @@ artifacts = None
 PROTECTED_PAGES = {"/dashboard"}
 
 
+def _load_legacy_artifacts() -> dict | None:
+    legacy_weather = BASE_DIR / "weather_encoder.pkl"
+    if not legacy_weather.exists():
+        return None
+    return {
+        "legacy": True,
+        "weather": joblib.load(legacy_weather),
+    }
+
+
 def load_ml_assets() -> None:
     global model, artifacts
-    if MODEL_PATH.exists() and ARTIFACTS_PATH.exists():
-        model = joblib.load(MODEL_PATH)
-        artifacts = joblib.load(ARTIFACTS_PATH)
-    elif MODEL_PATH.exists():
-        model = joblib.load(MODEL_PATH)
-        artifacts = joblib.load(BASE_DIR / "weather_encoder.pkl") if (BASE_DIR / "weather_encoder.pkl").exists() else {}
+    if not MODEL_PATH.exists():
+        model = None
+        artifacts = None
+        return
+
+    model = joblib.load(MODEL_PATH)
+    if ARTIFACTS_PATH.exists():
+        loaded = joblib.load(ARTIFACTS_PATH)
+        artifacts = loaded if isinstance(loaded, dict) else _load_legacy_artifacts()
+    else:
+        artifacts = _load_legacy_artifacts()
 
 
 @app.on_event("startup")
@@ -131,10 +146,13 @@ async def dashboard_page():
 
 @app.get("/health")
 async def health():
+    ready = model is not None and isinstance(artifacts, dict) and (
+        artifacts.get("legacy") or "feature_names_all" in artifacts
+    )
     return {
         "status": "ok",
         "model_loaded": model is not None,
-        "artifacts_loaded": artifacts is not None and "feature_names" in (artifacts or {}),
+        "artifacts_loaded": ready,
     }
 
 
@@ -170,8 +188,10 @@ async def me(user: dict = Depends(get_current_user)):
 
 @app.get("/weather-options")
 async def weather_options():
-    if artifacts and "weather" in artifacts:
-        return {"conditions": list(artifacts["weather"].classes_)}
+    if isinstance(artifacts, dict) and "weather" in artifacts:
+        enc = artifacts["weather"]
+        if hasattr(enc, "classes_"):
+            return {"conditions": list(enc.classes_)}
     legacy = BASE_DIR / "weather_encoder.pkl"
     if legacy.exists():
         enc = joblib.load(legacy)
@@ -184,14 +204,25 @@ async def predict(data: InputData, user: dict = Depends(get_current_user)):
     if model is None:
         raise HTTPException(status_code=503, detail="Model not loaded. Run main.py to train.")
 
+    if not isinstance(artifacts, dict):
+        raise HTTPException(status_code=503, detail="Model artifacts missing. Retrain with main.py.")
+
     payload = data.model_dump()
-    if artifacts and "feature_names_all" in artifacts:
+    if artifacts.get("legacy"):
+        features = build_legacy_feature_vector(payload, artifacts)
+    elif "feature_names_all" in artifacts:
         features = build_feature_vector(payload, artifacts)
     else:
         raise HTTPException(status_code=503, detail="Model artifacts missing. Retrain with main.py.")
 
-    prediction = model.predict(features)
-    return {
-        "prediction": int(prediction[0]),
-        "user": user["email"],
-    }
+    prediction = int(model.predict(features)[0])
+    result = {"prediction": prediction, "user": user["email"]}
+
+    if hasattr(model, "predict_proba"):
+        proba = model.predict_proba(features)[0]
+        classes = [int(c) for c in model.classes_]
+        result["probabilities"] = {
+            str(cls): float(p) for cls, p in zip(classes, proba)
+        }
+
+    return result

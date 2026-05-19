@@ -35,6 +35,45 @@ def row_from_payload(payload: dict, artifacts: dict) -> pd.DataFrame:
     return df
 
 
+LEGACY_FEATURE_ORDER = [
+    "Temperature(F)",
+    "Humidity(%)",
+    "Visibility(mi)",
+    "Wind_Speed(mph)",
+    "Weather_Condition",
+    "Amenity",
+    "Bump",
+    "Crossing",
+    "Junction",
+    "Traffic_Signal",
+]
+
+
+def build_legacy_feature_vector(payload: dict, artifacts: dict) -> np.ndarray:
+    """Feature vector for notebook-era 10-feature Random Forest models."""
+    weather_le = artifacts["weather"]
+    condition = str(payload["weather_condition"])
+    known = set(weather_le.classes_)
+    if condition in known:
+        weather_val = int(weather_le.transform([condition])[0])
+    else:
+        weather_val = -1
+
+    row = [
+        float(payload["temperature"]),
+        float(payload["humidity"]),
+        float(payload["visibility"]),
+        float(payload["wind_speed"]),
+        weather_val,
+        int(bool(payload.get("amenity", False))),
+        int(bool(payload.get("bump", False))),
+        int(bool(payload.get("crossing", False))),
+        int(bool(payload.get("junction", False))),
+        int(bool(payload.get("traffic_signal", False))),
+    ]
+    return np.array([row], dtype=float)
+
+
 def build_feature_vector(payload: dict, artifacts: dict) -> np.ndarray:
     df = row_from_payload(payload, artifacts)
     df = build_base_features(df)
